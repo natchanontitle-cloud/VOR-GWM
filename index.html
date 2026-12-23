@@ -303,6 +303,14 @@ body[data-role="ps"] #tabs{display:none!important}
   .summary .field{grid-column:span 3;min-width:0}.summary .field select{width:100%}
   .summary button{grid-column:span 3;margin-left:0!important;width:100%}
   #rsmPanel:not(.open) > :not(.rankhead){display:none}
+  .rsmedwrap{overflow-x:auto;max-height:60vh;overflow-y:auto;border:1px solid var(--line);border-radius:8px}
+  .rsmedt{border-collapse:collapse;width:100%;font-size:.86rem}
+  .rsmedt th{position:sticky;top:0;background:var(--card,#fff);z-index:1;text-align:left;padding:6px;border-bottom:1px solid var(--line)}
+  .rsmedt td{padding:3px 4px;border-bottom:1px solid var(--line)}
+  .rsmedt input{width:100%;min-width:70px;box-sizing:border-box;padding:4px 6px;font:inherit}
+  .rsmedt td.st input{min-width:220px}
+  .rsmedt tr.chg td{background:rgba(234,179,8,.12)}
+  .rsmedt tr.new td{background:rgba(34,197,94,.12)}
   #rsmPanel:not(.open) .rankhead .rankf{display:none}
   .kpis{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
   .kpi{padding:8px 9px}.kpi .k{font-size:.68rem;line-height:1.25}.kpi .v{font-size:1.1rem}
@@ -495,7 +503,14 @@ table.rank td{vertical-align:top}
   </section>
   <section class="card rsmpanel rsmonly" id="rsmPanel">
     <div class="rankhead"><h3>RSM ที่รับผิดชอบ</h3><label class="rsmset" id="rsmSetWrap" hidden><span class="sub">ชุด RSM</span><select id="rsmSet" aria-label="ชุด RSM"></select></label><button type="button" class="linkbtn mobonly" id="rsmFold" aria-expanded="false">แสดง ▾</button><span class="sub" id="rsmSrc"></span>
-      <div class="rankf"><button id="rsmDl" type="button">ดาวน์โหลดไฟล์ RSM</button><label class="btn" for="rsmFile">อัปโหลดไฟล์ RSM</label><input type="file" id="rsmFile" class="vh" accept=".xlsx,.xls,.csv"><button id="rsmReset" hidden>กลับไปใช้ไฟล์ค่าเริ่มต้น</button></div></div>
+      <div class="rankf"><button id="rsmDl" type="button">ดาวน์โหลดไฟล์ RSM</button><label class="btn" for="rsmFile" id="rsmUpLbl">อัปโหลดไฟล์ RSM</label><button id="rsmEditBtn" type="button">✎ แก้รายชื่อ RSM</button><button id="rsmPubBtn" type="button" class="primary">เผยแพร่ RSM</button><input type="file" id="rsmFile" class="vh" accept=".xlsx,.xls,.csv"><button id="rsmReset" hidden>กลับไปใช้ไฟล์ค่าเริ่มต้น</button></div></div>
+    <div class="banner" id="rsmDiff" hidden></div>
+    <div class="rsmedit" id="rsmEdit" hidden>
+      <div class="pptrow"><input type="search" id="rsmEdQ" placeholder="ค้นหาชื่อศูนย์ / รหัส / RSM" style="flex:1;min-width:180px"><button type="button" id="rsmEdAdd">+ เพิ่มศูนย์</button><button type="button" id="rsmEdSave" class="primary">บันทึก</button><button type="button" id="rsmEdCancel" class="linkbtn">ยกเลิก</button></div>
+      <p class="sub" style="margin:4px 0">ช่อง RSM พิมพ์หรือเลือกจากรายชื่อได้ (Terminated = เลิกเป็น Partner) · ช่อง RSM ว่าง = ไม่อยู่ในชุดนั้น · กด บันทึก แล้วกด <b>เผยแพร่ RSM</b> ให้ทุกคนใช้ชุดนี้</p>
+      <div class="rsmedwrap"><table class="rsmedt"><thead id="rsmEdHead"></thead><tbody id="rsmEdBody"></tbody></table></div>
+      <datalist id="rsmNamesDl"></datalist>
+    </div>
     <div class="banner" id="rsmWarn" hidden></div>
     <div class="rsmgrid" id="rsmGrid"></div>
   </section>
@@ -1152,7 +1167,8 @@ function renderRsmPanel(){
   const sets = rsmBook.sets || [];
   $('rsmSetWrap').hidden = sets.length < 2;
   if (sets.length > 1) $('rsmSet').innerHTML = sets.map(x => `<option value="${esc(x.name)}"${x.name === rsmBook.cur ? ' selected' : ''}>${esc(setLabel(x.name))}</option>`).join('');
-  $('rsmSrc').textContent = `ใช้ไฟล์ ${rsmBook.source}${rsmBook.cur ? ' · ' + rsmBook.cur : ''}${rsmBook.isDefault ? ' (ค่าเริ่มต้น)' : ''} · ${rsmBook.list.length} Partner`;
+  { const pb = rsmBook.isDefault && DEFAULT_RSM.pub, pd = pb && new Date(pb.at), when = pd && !isNaN(pd) ? pd.toLocaleDateString('th-TH', {day:'numeric', month:'short', year:'numeric'}) : '';
+    $('rsmSrc').textContent = `ใช้ไฟล์ ${rsmBook.source}${rsmBook.cur ? ' · ' + rsmBook.cur : ''}${rsmBook.isDefault ? (pb ? ` · เผยแพร่ ${when} โดย ${pb.by || '–'}` : ' (ค่าเริ่มต้น)') : ' · แก้ในเครื่องนี้ ยังไม่เผยแพร่'} · ${rsmBook.list.length} Partner`; }
   $('rsmReset').hidden = !!rsmBook.isDefault;
   const by = new Map();
   for (const [code, store, region, rsm] of rsmBook.list){ if (!by.has(rsm)) by.set(rsm, []); by.get(rsm).push({code, store, region}); }
@@ -1196,10 +1212,12 @@ async function handleRsmFile(f){
   try{
     const sets = parseRsmFile(new Uint8Array(await f.arrayBuffer()));
     if (!sets){ toast('ไม่พบคอลัมน์ Partner Store และ RSM ในไฟล์นี้'); return; }
-    rsmBook = {source: f.name, ver:4, isDefault:false, list: sets[0].list, sets: sets.length > 1 ? sets : [], cur: sets.length > 1 ? '' : ''}; pickSet(rsmBook); rsmIdx = null; const list = rsmBook.list;
+    const before = rsmSetsAll();
+    rsmBook = {source: f.name, ver:4, isDefault:false, savedAt: new Date().toISOString(), list: sets[0].list, sets: sets.length > 1 ? sets : [], cur: sets.length > 1 ? '' : ''}; pickSet(rsmBook); rsmIdx = null; const list = rsmBook.list;
     try { localStorage.setItem('rsmBook', JSON.stringify(rsmBook)); } catch(e){}
     toast(`ใช้ไฟล์ RSM ${f.name} (${list.length} Partner)`);
     if (state) analyse(state.sheetName); else renderRsmPanel();
+    rsmShowDiff(before, rsmSetsAll(), f.name);
   } catch(e){ toast('อ่านไฟล์ RSM ไม่ได้'); }
 }
 
@@ -3409,6 +3427,115 @@ $('mailList').addEventListener('click', e => { const b = e.target.closest('butto
 $('batchStop').addEventListener('click', () => { batchCancel = true; $('batchTxt').textContent = 'กำลังยกเลิก…'; });
 
 // RSM file out: the list in use + every PS in the Pending file that has no RSM yet (on top, RSM blank) — edit and upload back
+/* ---------- RSM list: edit (Excel or in the page) and publish to everyone — only with a GitHub token that can write the repo ---------- */
+const RSM_FILE = 'rsm_list.json';
+let ghWriteOk = '';
+async function rsmAdminTok(){
+  let tok = ''; try { tok = localStorage.getItem('roGhTok') || ''; } catch(e){}
+  const no = () => { toast('แก้และเผยแพร่รายชื่อ RSM ทำได้เฉพาะผู้ดูแล (Natchanon) · ติดต่อ Natchanon', 7000); return ''; };
+  if (!tok) return no();
+  if (ghWriteOk === tok) return tok;
+  try {
+    const r = await fetch(`https://api.github.com/repos/${GH.owner}/${GH.repo}?t=${Date.now()}`, {headers: {'Authorization': 'Bearer ' + tok, 'Accept': 'application/vnd.github+json'}, cache:'no-store'});
+    if (r.ok){ const j = await r.json(); if (j.permissions && (j.permissions.push || j.permissions.admin)){ ghWriteOk = tok; return tok; } }
+  } catch(e){ toast('ตรวจสิทธิ์ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่'); return ''; }
+  return no();
+}
+const rsmMapOf = list => new Map(list.map(x => [nkey(x[1]), x]));
+function rsmShowDiff(before, after, label){
+  const lines = [];
+  for (const a of after){
+    const b = before.find(x => x.name === a.name) || before[0]; if (!b) continue;
+    const mb = rsmMapOf(b.list), ma = rsmMapOf(a.list);
+    let moved = [], added = [], gone = [];
+    for (const [k, x] of ma){ const o = mb.get(k); if (!o) added.push(x[1]); else if (o[3] !== x[3]) moved.push(`${x[1]}: ${o[3]} → ${x[3]}`); }
+    for (const [k, o] of mb) if (!ma.has(k)) gone.push(o[1]);
+    if (moved.length || added.length || gone.length)
+      lines.push(`<b>${esc(setLabel(a.name))}</b>: ย้าย RSM ${moved.length} · เพิ่ม ${added.length} · ลบ ${gone.length}` + `<details class="sub"><summary>ดูรายการ</summary><ul>${moved.concat(added.map(n => 'เพิ่ม ' + n), gone.map(n => 'ลบ ' + n)).map(t => `<li>${esc(t)}</li>`).join('')}</ul></details>`);
+  }
+  const d = $('rsmDiff'); d.hidden = false; d.className = 'banner';
+  d.innerHTML = (lines.length ? `เทียบกับรายชื่อเดิม (${esc(label)}):<br>${lines.join('')}` : 'รายชื่อเหมือนเดิม ไม่มีอะไรเปลี่ยน')
+    + `<div class="sub" style="margin-top:6px">ตอนนี้ใช้เฉพาะเครื่องนี้ · กด <b>เผยแพร่ RSM</b> เพื่อให้ RSM ทุกคนใช้ชุดนี้</div>`;
+}
+async function rsmUploadClick(e){ e.preventDefault(); if (await rsmAdminTok()) $('rsmFile').click(); }
+// in-page editor: one row per Partner, one RSM column per set
+let rsmEdRows = [];
+async function rsmEditOpen(){
+  if (!await rsmAdminTok()) return;
+  const sets = rsmSetsAll(), rows = new Map();
+  for (const st of sets) for (const [code, store, region, rsm] of st.list){ const k = nkey(store); if (!rows.has(k)) rows.set(k, {code, store, region, v:{}}); const r = rows.get(k); r.v[st.name] = rsm; if (!r.code && code) r.code = code; if (!r.region && region) r.region = region; }
+  const cur = rsmBook.cur || sets[0].name;
+  rsmEdRows = [...rows.values()].sort((a, b) => String(a.v[cur] || '~').localeCompare(String(b.v[cur] || '~')) || a.store.localeCompare(b.store)).map(r => ({...r, orig: JSON.stringify(r)}));
+  const names = [...new Set(sets.flatMap(x => x.list.map(y => y[3])).concat(['Terminated']).filter(Boolean))].sort();
+  $('rsmNamesDl').innerHTML = names.map(n => `<option value="${esc(n)}">`).join('');
+  $('rsmEdHead').innerHTML = `<tr><th>PS Code</th><th>Partner Store</th><th>Region</th>${sets.map(x => `<th>${esc(x.name)}</th>`).join('')}<th></th></tr>`;
+  $('rsmEdQ').value = ''; rsmEdRender(); $('rsmEdit').hidden = false; $('rsmPanel').classList.add('open');
+  $('rsmEdit').scrollIntoView({behavior:'smooth', block:'start'});
+}
+function rsmEdRender(){
+  const sets = rsmSetsAll();
+  $('rsmEdBody').innerHTML = rsmEdRows.map((r, i) => r.del ? '' : `<tr data-i="${i}" class="${r.isNew ? 'new' : ''}"><td><input data-f="code" value="${esc(r.code)}"></td><td class="st"><input data-f="store" value="${esc(r.store)}"></td><td><input data-f="region" value="${esc(r.region)}"></td>${sets.map(x => `<td><input data-f="v" data-set="${esc(x.name)}" list="rsmNamesDl" value="${esc(r.v[x.name] || '')}"></td>`).join('')}<td><button type="button" class="linkbtn" data-del="${i}" title="ลบแถว">✕</button></td></tr>`).join('');
+  rsmEdFilter();
+}
+function rsmEdFilter(){ const q = norm($('rsmEdQ').value); document.querySelectorAll('#rsmEdBody tr').forEach(tr => { tr.style.display = !q || norm([...tr.querySelectorAll('input')].map(x => x.value).join(' ')).includes(q) ? '' : 'none'; }); }
+function rsmEdInput(e){
+  const inp = e.target.closest('input[data-f]'); if (!inp) return; const tr = inp.closest('tr'), r = rsmEdRows[+tr.dataset.i];
+  if (inp.dataset.f === 'v') r.v[inp.dataset.set] = inp.value.trim(); else r[inp.dataset.f] = inp.value.trim();
+  if (!r.isNew) tr.classList.toggle('chg', JSON.stringify({code:r.code, store:r.store, region:r.region, v:r.v}) !== JSON.stringify((({code, store, region, v}) => ({code, store, region, v}))(JSON.parse(r.orig))));
+}
+function rsmEdSave(){
+  const sets = rsmSetsAll().map(x => ({name: x.name, list: []})), seen = new Set();
+  for (const r of rsmEdRows){ if (r.del || !r.store) continue; const k = nkey(r.store); if (seen.has(k)){ toast(`ชื่อศูนย์ซ้ำ: ${r.store}`); return; } seen.add(k);
+    for (const st of sets){ const v = (r.v[st.name] || '').trim(); if (v) st.list.push([r.code || '', r.store, r.region || '', v]); } }
+  if (!sets.some(x => x.list.length)){ toast('ยังไม่มีรายชื่อ'); return; }
+  const before = rsmSetsAll();
+  rsmBook = {source: 'แก้ในเว็บ', ver:4, isDefault:false, savedAt: new Date().toISOString(), list: sets[0].list, sets: sets.length > 1 ? sets : [], cur: ''}; pickSet(rsmBook); rsmIdx = null;
+  try { localStorage.setItem('rsmBook', JSON.stringify(rsmBook)); } catch(e){}
+  $('rsmEdit').hidden = true;
+  if (state) analyse(state.sheetName); else renderRsmPanel();
+  try { if (state && state.recs) renderDash(); } catch(e){}
+  rsmShowDiff(before, rsmSetsAll(), 'ก่อนแก้'); toast('บันทึกแล้ว · กด เผยแพร่ RSM เพื่อให้ทุกคนใช้ชุดนี้', 6000);
+}
+async function rsmPublish(){
+  if (ROLE !== 'rsm' || !UNLOCK_PW){ toast('ต้องเข้าด้วยรหัส RSM'); return; }
+  const tok = await rsmAdminTok(); if (!tok) return;
+  let by = ''; try { by = localStorage.getItem('roPubBy') || ''; } catch(e){} if (!by) by = 'Natchanon';
+  const btn = $('rsmPubBtn'), label = btn.textContent; btn.disabled = true; btn.textContent = 'กำลังเผยแพร่…';
+  try {
+    const at = new Date().toISOString(), sets = rsmSetsAll().map(x => ({name: x.name, list: x.list}));
+    const out = await encryptShared(UNLOCK_PW, {ok:'pending-ro', kind:'rsm', by, at, source: rsmBook.source, sets});
+    const url = `https://api.github.com/repos/${GH.owner}/${GH.repo}/contents/${RSM_FILE}`, H = {'Authorization': 'Bearer ' + tok, 'Accept': 'application/vnd.github+json'};
+    let sha; { const r = await fetch(url + '?t=' + Date.now(), {headers: H, cache:'no-store'}); if (r.status === 401) throw new Error('auth'); if (r.ok) sha = (await r.json()).sha; }
+    const r = await fetch(url, {method:'PUT', headers: {...H, 'Content-Type':'application/json'}, body: JSON.stringify({message: `RSM list · ${rsmBook.source} · ${sets.map(x => x.name + ' ' + x.list.length).join(' / ')} · by ${by}`, content: u8b64(new TextEncoder().encode(JSON.stringify(out))), ...(sha ? {sha} : {})})});
+    if (r.status === 401) throw new Error('auth'); if (r.status === 403) throw new Error('perm'); if (r.status === 404) throw new Error('repo'); if (!r.ok) throw new Error('http ' + r.status);
+    rsmApplyShared({by, at, source: rsmBook.source, sets}, true);
+    $('rsmDiff').hidden = true;
+    toast('เผยแพร่รายชื่อ RSM แล้ว · ทุกคนจะได้ชุดนี้ตอนเปิดเว็บครั้งต่อไป', 7000);
+  } catch(e){ console.error(e); toast(e.message === 'auth' ? 'GitHub ไม่รู้จัก token นี้ (401)' : e.message === 'perm' ? 'token ไม่มีสิทธิ์เขียน (403)' : e.message === 'repo' ? 'token ไม่ได้เลือก repo VOR-GWM (404)' : 'เผยแพร่ไม่สำเร็จ ลองใหม่อีกครั้ง', 7000); }
+  finally { btn.disabled = false; btn.textContent = label; }
+}
+// published list becomes the default for everyone; a local draft older than it is dropped
+function rsmApplyShared(d, force){
+  if (!d || !Array.isArray(d.sets) || !d.sets.length || !d.sets[0].list || !d.sets[0].list.length) return false;
+  DEFAULT_RSM.sets = d.sets.length > 1 ? d.sets : []; DEFAULT_RSM.list = d.sets[0].list; DEFAULT_RSM.source = d.source || RSM_FILE; DEFAULT_RSM.pub = {at: d.at, by: d.by};
+  if (DEFAULT_RSM.sets.length) pickSet(DEFAULT_RSM);
+  const localOld = !rsmBook.isDefault && (!rsmBook.savedAt || (d.at && new Date(rsmBook.savedAt) <= new Date(d.at)));
+  if (force || rsmBook.isDefault || localOld){ rsmBook = DEFAULT_RSM; try { localStorage.removeItem('rsmBook'); } catch(e){} }
+  rsmIdx = null;
+  if (state) analyse(state.sheetName); else renderRsmPanel();
+  try { if (state && state.recs) renderDash(); } catch(e){}
+  return true;
+}
+async function loadSharedRsm(){ try { const r = await fetch(RSM_FILE + '?t=' + Date.now(), {cache:'no-store'}); if (!r.ok) return; const V = await r.json(); if (!V || V.kind !== 'pending-ro-shared') return; const d = await openVaultOne(UNLOCK_PW, V); if (d && d.kind === 'rsm') rsmApplyShared(d, false); } catch(e){} }
+$('rsmUpLbl').addEventListener('click', rsmUploadClick);
+$('rsmEditBtn').addEventListener('click', rsmEditOpen);
+$('rsmPubBtn').addEventListener('click', rsmPublish);
+$('rsmEdQ').addEventListener('input', rsmEdFilter);
+$('rsmEdBody').addEventListener('input', rsmEdInput);
+$('rsmEdBody').addEventListener('click', e => { const b = e.target.closest('[data-del]'); if (!b) return; rsmEdRows[+b.dataset.del].del = true; b.closest('tr').remove(); });
+$('rsmEdAdd').addEventListener('click', () => { rsmEdRows.unshift({code:'', store:'', region:'', v:{}, isNew:true, orig:'{}'}); $('rsmEdQ').value = ''; rsmEdRender(); const f = document.querySelector('#rsmEdBody tr input[data-f="store"]'); if (f) f.focus(); });
+$('rsmEdSave').addEventListener('click', rsmEdSave);
+$('rsmEdCancel').addEventListener('click', () => { $('rsmEdit').hidden = true; });
 function downloadRsmFile(){
   if (typeof XLSX === 'undefined'){ toast('ยังโหลดเครื่องมือ Excel ไม่เสร็จ ลองอีกครั้ง'); return; }
   const idx = rsmIndex(), seen = new Set(), pend = new Map();
@@ -3755,7 +3882,7 @@ async function unlock(pw, remember){
   if (typeof XLSX === 'undefined' || typeof JSZip === 'undefined'){ toast('โหลดไลบรารี Excel ไม่สำเร็จ ลองรีเฟรชหน้า'); return true; }
   // no default data: the page opens empty and waits for the user's own Pending RO file
   // RSM: the latest published data first; if nothing is published, the built-in default file (RSM only)
-  if (ROLE === 'rsm') loadSharedMail();
+  if (ROLE === 'rsm'){ await loadSharedRsm(); loadSharedMail(); }
   if (ROLE === 'rsm' && await loadShared()){}
   else if (v.d){
     GCIP_REF = v.dAt ? new Date(v.dAt) : null;
